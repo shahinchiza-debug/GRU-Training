@@ -29,14 +29,18 @@ class SessionState:
     def __init__(self):
         self.booking_active = False
         self.auth_active = False
+        self.booking_values = {}
+        self.auth_values = {}
         self.active_services = {}
         self.next_service_number = 1
 
-    def create_booking(self):
+    def create_booking(self, values):
         self.booking_active = True
+        self.booking_values = dict(values)
 
-    def create_auth(self):
+    def create_auth(self, values):
         self.auth_active = True
+        self.auth_values = dict(values)
 
     def add_services(self, services):
         service_ids = []
@@ -57,6 +61,10 @@ class SessionState:
 
     def apply_corrections(self, corrections):
         for correction in corrections:
+            if correction["mlp1"] == "Booking":
+                self.booking_values.update(correction.get("parameters", {}))
+            elif correction["mlp1"] == "Auth":
+                self.auth_values.update(correction.get("parameters", {}))
             if correction["mlp1"] == "Tjänster" and correction["mlp2"] == "byta ut":
                 self.active_services[correction["target_id"]] = correction["parameters"]["service"]
 
@@ -229,7 +237,7 @@ def build_p2_payload(template, config, available_services, selected_services, bo
     if chosen_services is None:
         return None
 
-    session.create_booking()
+    session.create_booking(booking_context)
     service_ids = session.add_services(chosen_services)
     intents = []
     for service_id, service in zip(service_ids, chosen_services):
@@ -246,7 +254,7 @@ def build_p2_payload(template, config, available_services, selected_services, bo
     return {"service_count": service_count, "intents": intents}
 
 
-def build_corrections(prefix, target_count, target_ids, rng, config, booking_context, active_services=None):
+def build_corrections(prefix, target_count, target_ids, rng, config, booking_context, active_services=None, auth_context=None):
     # Count objects, not the number of fields changed within each object.
     if target_count < 0 or (prefix == "D2" and target_count != 1) or (prefix == "D5" and target_count < 2):
         raise ValueError(f"{prefix}: invalid unique target_count {target_count}")
@@ -278,6 +286,8 @@ def build_corrections(prefix, target_count, target_ids, rng, config, booking_con
                 )
         elif target_id == "AUTH_001":
             field, value, mlp1, mlp2 = "phone", pick_phone_number(rng, config), "Auth", "ändra"
+            while value == (auth_context or {}).get("phone"):
+                value = pick_phone_number(rng, config)
         else:
             current_service = working_services.get(target_id)
             if current_service is None:
@@ -325,8 +335,8 @@ def build_p4_payload(template, config, rng, booking_context, session):
     if target_count is None:
         return None
     corrections = build_corrections(
-        "P4", target_count, session.active_target_ids(), rng, config, booking_context,
-        session.active_services,
+        "P4", target_count, session.active_target_ids(), rng, config, session.booking_values,
+        session.active_services, session.auth_values,
     )
     if corrections is None:
         return None
@@ -351,9 +361,9 @@ def build_d1_payload(session, rng, config):
     return {"pool": faq_rules["general_pool"]}
 
 
-def build_correction_deviation_payload(deviation_type, target_count, target_ids, rng, config, booking_context, active_services):
+def build_correction_deviation_payload(deviation_type, target_count, target_ids, rng, config, booking_context, active_services, auth_context):
     corrections = build_corrections(
-        deviation_type, target_count, target_ids, rng, config, booking_context, active_services
+        deviation_type, target_count, target_ids, rng, config, booking_context, active_services, auth_context
     )
     if corrections is None:
         return None
@@ -438,8 +448,8 @@ def annotate_valid_stage9(template, config):
             if target_count is None:
                 return None, "INSUFFICIENT_UNIQUE_TARGETS"
             corrections = build_correction_deviation_payload(
-                deviation_type, target_count, session.active_target_ids(), rng, config, booking_context,
-                session.active_services,
+                deviation_type, target_count, session.active_target_ids(), rng, config, session.booking_values,
+                session.active_services, session.auth_values,
             )
             if corrections is None:
                 return None, "INSUFFICIENT_UNIQUE_TARGETS"
@@ -472,7 +482,7 @@ def annotate_valid_stage9(template, config):
                     "phone": pick_phone_number(rng, config),
                 },
             }
-            session.create_auth()
+            session.create_auth(component_payloads["P3"]["parameters"])
         elif phase == "P4":
             p4_payload = build_p4_payload(template, config, rng, booking_context, session)
             if p4_payload is None:

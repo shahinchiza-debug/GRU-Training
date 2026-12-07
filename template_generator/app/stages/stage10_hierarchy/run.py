@@ -138,6 +138,7 @@ def validate_hierarchy(template, config=None, pool_config=None):
     reference_prefixes = {"booking": "BOOK_", "service": "SVC_", "auth": "AUTH_"}
     active = set()
     active_services = {}
+    active_values = {}
     for node_id in template["flow"]:
         node = template["nodes"][node_id]
         state = node["state"]
@@ -170,6 +171,15 @@ def validate_hierarchy(template, config=None, pool_config=None):
                 )
             if target.get("mlp2") not in allowed_actions.get(target.get("mlp1"), set()):
                 raise ValueError(f"{node_id}: unsupported correction action")
+            changes = {("time" if key == "time_preference" else key): value
+                       for key, value in target.get("parameters", {}).items()}
+            current = active_values.get(target_id, {})
+            def normalized(value):
+                return value.get("value") if isinstance(value, dict) and "value" in value else value
+            if changes and all(key in current and normalized(current[key]) == normalized(value)
+                               for key, value in changes.items()):
+                raise ValueError(f"{node_id}: correction does not change current value for {target_id}")
+            current.update(changes)
             if target.get("mlp1") == "Tjänster" and target.get("mlp2") == "byta ut":
                 service = target.get("parameters", {}).get("service")
                 if not service:
@@ -216,6 +226,7 @@ def validate_hierarchy(template, config=None, pool_config=None):
                 active_services[intent_id] = service
                 validate_active_services(active_services, pool_config)
             active.add(intent_id)
+            active_values[intent_id] = dict(intent.get("parameters", {}))
 
 
 def validate_correction_targets(template, config=None, pool_config=None):

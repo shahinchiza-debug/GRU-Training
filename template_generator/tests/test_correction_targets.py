@@ -1,7 +1,7 @@
 import random
 import unittest
 
-from app.stages.stage09_pools.run import build_corrections, resolve_target_count
+from app.stages.stage09_pools.run import SessionState, build_corrections, resolve_target_count
 from app.stages.stage10_hierarchy.run import validate_correction_targets
 
 
@@ -24,6 +24,29 @@ def template(state, targets):
 
 
 class CorrectionTargetsTest(unittest.TestCase):
+    def test_booking_corrections_use_latest_value(self):
+        session = SessionState()
+        session.create_booking({"staff": "Ahmed"})
+        session.apply_corrections([{"mlp1": "Booking", "parameters": {"staff": "Sara"}}])
+        self.assertEqual(session.booking_values["staff"], "Sara")
+        result = build_corrections("D2", 1, ["BOOK_001"], random.Random(1),
+            {"staff_pool": ["Ahmed", "Sara"]}, session.booking_values)
+        if result[0]["mlp2"] == "ändra":
+            self.assertEqual(result[0]["parameters"]["staff"], "Ahmed")
+
+    def test_repeated_booking_change_is_rejected_against_latest_value(self):
+        value = template("D2", [{"target_id": "BOOK_001", "mlp1": "Booking",
+            "mlp2": "ändra", "parameters": {"staff": "Sara"}}])
+        value["nodes"]["P2"]["intents"][0]["parameters"] = {"staff": "Ahmed"}
+        value["flow"].append("P4")
+        value["nodes"]["P4"] = {"state": "P4.2", "target_count": 1,
+            "targets": [{"target_id": "BOOK_001", "mlp1": "Booking",
+                         "mlp2": "ändra", "parameters": {"staff": "Sara"}}]}
+        with self.assertRaisesRegex(ValueError, "does not change"):
+            validate_correction_targets(value)
+        value["nodes"]["P4"]["targets"][0]["parameters"]["staff"] = "Ahmed"
+        validate_correction_targets(value)
+
     def test_d2_can_change_three_fields_in_one_object(self):
         validate_correction_targets(template("D2", [{
             "target_id": "BOOK_001", "mlp1": "Booking", "mlp2": "omboka",
